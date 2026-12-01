@@ -1,4 +1,5 @@
 import {appVersion} from './app-version.mjs';
+import {installScenarios} from './scenarios.mjs';
 import {agentShellEnvironment} from './agent-shell.mjs';
 import {createPerformanceDiagnostics} from './performance-diagnostics.mjs';
 import {externalMcpHandler} from './external-mcp.mjs';
@@ -248,6 +249,7 @@ app.post('/api/recipes/:id/launch', (req,res)=>{
   res.json({sessionId,agent:'shell',blockId});
 });
 installMcpSettings(app,()=>workspace,sessions);
+installScenarios(app,{current:()=>({workspace})});
 interaction=installInteraction(app,()=>({workspace,agentIdentity:(id,label)=>mcpAgents.issue(label,'chat:'+id),releaseAgent:id=>mcpAgents.revoke(id),env:{...process.env,ISP_API_URL:origin,ISP_API_TOKEN:token,ISP_CLI:cliPath,ISP_WORKSPACE:workspace,ISP_SOURCE_ROOT:sourceRoot(workspace)}}));
 installPersonalAgentApi(app,{current:()=>({workspace,store,artifactDir}),interaction,authorize:authorized});
 installAppUpdates(app,JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version);

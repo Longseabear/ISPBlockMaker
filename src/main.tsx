@@ -3,6 +3,7 @@ import {SharedTerminals} from './SharedTerminals';
 import {installNavigationShortcuts} from './navigation-shortcuts';
 import {PortNames} from './PortNames';
 import {HarnessPanel,HarnessStepEditor,HarnessStatus,harnessStatus} from './Harness';
+import {Scenarios} from './Scenarios';
 import {DiagramTabs} from './DiagramTabs';
 import {Runs} from './Runs';
 import {Interaction} from './Interaction';
@@ -1830,6 +1831,7 @@ function App() {
             </div>
           </details>
           <BundleShare api={api} token={token} dirty={dirty || pending} />
+          <Scenarios key={workspacePath} api={api} project={project} disabled={dirty||pending}/>
           <VersionControl api={api} revision={project.revision} dirty={dirty} />
           <HarnessStatus api={api} disabled={dirty||pending} onShow={()=>{switchView("graph");setWorkPanelOpen(true);}}/>
           <span className="saved">

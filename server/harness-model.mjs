@@ -27,4 +27,5 @@ export const startHarness=z.object({
  mode:z.enum(['automatic','manual']).default('automatic'),provider:z.enum(['claude','codex']).default('claude'),
  instruction:z.string().max(10000).default(''),
  revision:z.number().int().optional(),requestId:z.string().uuid().optional(),
+ scenarioId:z.string().uuid().optional(),scenarioVersion:z.number().int().positive().optional(),
 });

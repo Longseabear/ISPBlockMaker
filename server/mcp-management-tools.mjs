@@ -3,12 +3,17 @@ import {checkpointInput,attemptInput,updateInput} from './tracking.mjs';
 import {payloadSchema} from './project-skills.mjs';
 import {restructureSchema} from './job-restructure.mjs';
 import {diagramSchema,graphSchema} from './model.mjs';
+import {scenarioInput} from './scenarios.mjs';
 
 const id=z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), revision=z.number().int().positive();
 const target=z.object({kind:z.enum(['branch','commit','tag']),ref:z.string().min(1).max(250)});
 const scope=block=>block?`/api/blocks/${block}`:'/api/global';
 export function registerManagementTools(tool,api,mutate){
  const register=(name,description,schema,fn,destructive=false)=>tool(name,description,{request_id:z.string().uuid(),...schema},input=>mutate(name,input,()=>fn(input)),false,destructive);
+ tool('list_scenarios','List named ISP experiment settings and ordered image sets. These are not global active settings.',{},()=>api('GET','/api/scenarios'));
+ tool('get_scenario_manifest','Read versioned ISP settings and ordered image metadata/paths for agent handoff. Missing originals are explicit. Never print image bytes.',{scenario_id:z.string().uuid()},({scenario_id})=>api('GET',`/api/scenarios/${scenario_id}/manifest`));
+ register('save_scenario','Save ISP settings, per-Run-step parameter overrides and an ordered image set. expectedVersion is null for creation; use the current version for edits. Does not execute or rewrite project code.',{id:z.string().uuid().optional(),expectedVersion:z.number().int().positive().nullable(),config:scenarioInput},({request_id,...body})=>api('POST','/api/scenarios',body));
+ register('delete_scenario','Delete a scenario definition using its version. Existing frozen runs are retained.',{scenario_id:z.string().uuid(),expectedVersion:z.number().int().positive()},({scenario_id,expectedVersion})=>api('DELETE',`/api/scenarios/${scenario_id}`,{expectedVersion}),true);
  tool('get_project','Read all diagrams and global work. Prefer get_diagram for a bounded task.',{},()=>api('GET','/api/project'));
  tool('export_graph_mermaid','Export one explicit diagram as Mermaid.',{diagram_id:id},({diagram_id})=>api('GET',`/api/mermaid?format=json&diagramId=${diagram_id}`));
  register('migrate_graph_storage','Back up and migrate legacy block metadata to folders using the revision read.',{revision},({revision})=>api('POST','/api/graph-storage/migrate',{revision}),true);

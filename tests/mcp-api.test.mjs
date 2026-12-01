@@ -14,6 +14,26 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+test('scenario MCP CRUD preserves versions, retry identity and text-only handoff through the authenticated API',{timeout:30000},async t=>{
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'isp-scenario-api-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+ const {origin}=await startServer(t,temp,'workspace');
+ assert.equal((await fetch(origin+'/api/scenarios')).status,401);
+ const boot=await fetch(origin+'/api/bootstrap').then(r=>r.json()),client=new Client({name:'scenario-agent',version:'1'});t.after(()=>client.close());
+ await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+boot.token}}}));
+ const input={request_id:crypto.randomUUID(),expectedVersion:null,config:{name:'Night / high gain',settings:{gain:8,lux:1},images:[]}};
+ const saved=await client.callTool({name:'save_scenario',arguments:input});assert.ok(!saved.isError,JSON.stringify(saved));const scenario=saved.structuredContent;
+ const retry=await client.callTool({name:'save_scenario',arguments:input});assert.equal(retry.structuredContent.id,scenario.id);
+ const manifest=await client.callTool({name:'get_scenario_manifest',arguments:{scenario_id:scenario.id}});assert.equal(manifest.structuredContent.snapshot.config.settings.gain,8);assert.deepEqual(manifest.structuredContent.missing,[]);
+ const stale=await client.callTool({name:'save_scenario',arguments:{...input,request_id:crypto.randomUUID(),id:scenario.id,expectedVersion:2}});assert.equal(stale.isError,true);
+ const list=await client.callTool({name:'list_scenarios',arguments:{}});assert.equal(list.structuredContent.scenarios.length,1);
+ const p=boot.state,diagram={id:'scenario-flow',name:'Scenario flow',kind:'harness'},block={...p.blocks[0],id:'review',diagramId:diagram.id,inputs:[{id:'in',name:'Start',type:'signal'}],outputs:[{id:'pass',name:'Pass',type:'signal'},{id:'fail',name:'Fail',type:'signal'}],harnessStep:{kind:'manual',prompt:'Review scenario'}};
+ const response=await fetch(origin+'/api/project',{method:'PUT',headers:{Authorization:'Bearer '+boot.token,'Content-Type':'application/json'},body:JSON.stringify({...p,diagrams:[...p.diagrams,diagram],blocks:[...p.blocks,block]})});assert.ok(response.ok);
+ const preview=await client.callTool({name:'preview_harness_scenario',arguments:{diagramId:diagram.id,scenarioId:scenario.id,scenarioVersion:1}});assert.ok(preview.structuredContent.ok,JSON.stringify(preview));
+ const started=await client.callTool({name:'start_harness',arguments:{request_id:crypto.randomUUID(),revision:preview.structuredContent.revision,diagramId:diagram.id,scenarioId:scenario.id,scenarioVersion:1,mode:'manual'}});assert.ok(!started.isError,JSON.stringify(started));assert.equal(started.structuredContent.scenario.hash,manifest.structuredContent.hash);
+ assert.ok(!(await client.callTool({name:'delete_scenario',arguments:{request_id:crypto.randomUUID(),scenario_id:scenario.id,expectedVersion:1}})).isError);
+ assert.equal((await client.callTool({name:'list_scenarios',arguments:{}})).structuredContent.scenarios.length,0);
+});
+
 test('external MCP uses existing configuration to create and operate isolated real terminals',{timeout:30000},async t=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'isp-external-mcp-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
  const {origin}=await startServer(t,temp,'workspace');

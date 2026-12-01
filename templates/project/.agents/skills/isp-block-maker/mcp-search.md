@@ -16,6 +16,8 @@
 | Manage project skills | `list_project_skills`, `get_project_skill`, `save_project_skill`, `delete_project_skill` |
 | Check graph/source consistency | `check_graph` |
 | Export / import harness definitions | `export_harness`, `import_harness` |
+| Manage ISP settings and ordered image sets | `list_scenarios`, `save_scenario`, `delete_scenario` |
+| Hand off a scenario or preflight its run | `get_scenario_manifest`, `preview_harness_scenario` |
 | Inspect all diagrams / export Mermaid | `get_project`, `export_graph_mermaid` |
 | Preview a Run without execution | `plan_run` |
 | Record completion and validation | `record_work_summary` |

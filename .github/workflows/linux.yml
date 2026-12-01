@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:linux
-      - run: node --test tests/linux-runtime.test.mjs tests/app-updates.test.mjs tests/shared-terminals.test.mjs tests/terminal-skill-contract.test.mjs tests/workspace-search.test.mjs
+      - run: node --test tests/linux-runtime.test.mjs tests/app-updates.test.mjs tests/shared-terminals.test.mjs tests/terminal-skill-contract.test.mjs tests/workspace-search.test.mjs tests/scenarios.test.mjs tests/harness.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: linux-server-node-${{ matrix.node }}

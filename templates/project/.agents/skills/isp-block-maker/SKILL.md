@@ -57,6 +57,8 @@ For per-block metadata storage and long explanations, follow [block-documents.md
 
 For development Harness diagrams, execution, retries, run status and portable definitions, read [harness-workflows.md](harness-workflows.md). A Harness is an opt-in development procedure, separate from the target Pipeline.
 
+For named ISP settings, reusable input/reference image sets or scenario-bound harness runs, read [scenarios.md](scenarios.md). Scenarios are explicit experiment context; selecting one in the viewer does not change running work.
+
 ## Role-specific working files
 
 Organize block explanations, small reusable role-specific helper scripts and fixtures alongside the block in its diagram folder when useful. Keep product development in the existing source/test layout; do not move all work into the board. Follow [block-documents.md](block-documents.md) and discover the actual directory through block context.

@@ -27,7 +27,7 @@ try {
  for(const entry of ['agent-shell.mjs','isp.mjs','start-local.mjs','workspace-cli.mjs','recipe-terminal.mjs'])
   fs.copyFileSync(path.join(root,'scripts',entry),path.join(app,'scripts',entry));
  fs.mkdirSync(path.join(app,'docs'));
- for(const entry of ['linux.md','shared-terminals.md','workspace-mcp.md'])
+ for(const entry of ['linux.md','shared-terminals.md','workspace-mcp.md','scenarios.md'])
   fs.copyFileSync(path.join(root,'docs',entry),path.join(app,'docs',entry));
  for(const [source,target] of [['setup.sh','setup.sh'],['isp-block-maker','isp-block-maker']]) {
   fs.writeFileSync(path.join(app,target),fs.readFileSync(path.join(root,'scripts/linux',source),'utf8').replaceAll('\r\n','\n'),{mode:0o755});

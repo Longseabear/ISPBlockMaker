@@ -6,6 +6,7 @@ import {safeGraphPath} from './graph-storage.mjs';
 import {validateGraph,diagramSchema} from './model.mjs';
 import {harnessStep,harnessConfig,startHarness} from './harness-model.mjs';
 import {runRecipe,planRecipeRun,readRecipe} from './recipes.mjs';
+import {scenarioManifest} from './scenarios.mjs';
 const active=['running','waiting','pausing'];
 const now=()=>new Date().toISOString();
 const digest=value=>crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -38,8 +39,18 @@ export class Harness {
   const ids=new Set(blocks.map(b=>b.id)),edges=structuredClone(p.edges.filter(e=>ids.has(e.source)));
   return {diagram,blocks,edges,entry:diagram.harness.entry||blocks[0]?.id||''};
  }
- inspect(id){
+ inspect(id,scenario){
   const definition=this.definition(id),{blocks,edges,entry}=definition,errors=[],warnings=[],reachable=new Set();
+  if(scenario){
+   if(scenario.missing.length)errors.push('시나리오 이미지 원본 누락: '+scenario.missing.join(', '));
+   const config=scenario.snapshot.config;
+   if(config.harnessId&&config.harnessId!==id)errors.push('시나리오에 지정된 하네스가 다릅니다.');
+   for(const [stepId,parameters] of Object.entries(config.stepParameters)){
+    const b=blocks.find(b=>b.id===stepId);
+    if(!b||b.harnessStep.kind!=='run'){errors.push('시나리오 Run 단계가 없습니다: '+stepId);continue;}
+    b.harnessStep.parameters={...b.harnessStep.parameters,...parameters};
+   }
+  }
   if(!blocks.length)errors.push('단계를 하나 이상 추가하세요.');
   if(!blocks.some(b=>b.id===entry))errors.push('시작 단계 ID가 없습니다.');
   const visit=id=>{if(reachable.has(id))return;reachable.add(id);edges.filter(e=>e.source===id).forEach(e=>visit(e.target));};if(entry)visit(entry);
@@ -59,13 +70,16 @@ export class Harness {
  start(raw){
   const input=startHarness.parse(raw);if(input.requestId){const existing=this.runs.find(r=>r.requestId===input.requestId);if(existing){if(existing.requestHash!==digest(input))throw conflict('같은 requestId에 다른 실행 요청을 사용할 수 없습니다.');return existing;}}
   if(input.revision!==undefined&&input.revision!==this.store.get().revision)throw conflict('revision conflict: 정의를 다시 확인하세요.');
-  const check=this.inspect(input.diagramId);if(!check.ok)throw Error(check.errors.join('\n'));
+  if(!!input.scenarioId!==!!input.scenarioVersion)throw Error('scenarioId and scenarioVersion must be supplied together');
+  const scenario=input.scenarioId?scenarioManifest(this.workspace,input.scenarioId,input.scenarioVersion):undefined;
+  const check=this.inspect(input.diagramId,scenario);if(!check.ok)throw Error(check.errors.join('\n'));
   const p=this.store.get(),target=p.blocks.find(b=>b.id===input.targetBlockId);
   if(input.targetBlockId&&!target)throw Error('Target block not found');
   const targetDiagramId=input.targetDiagramId||target?.diagramId||'';
   if(targetDiagramId&&!p.diagrams.some(d=>d.id===targetDiagramId&&d.kind!=='harness'))throw Error('작업 대상은 Pipeline 다이어그램이어야 합니다.');
   if(target&&targetDiagramId!==target.diagramId)throw Error('작업 대상 블록과 다이어그램이 다릅니다.');
   const r={id:crypto.randomUUID(),...input,targetDiagramId,requestHash:digest(input),name:check.definition.diagram.name,resources:check.resources,definition:check.definition,definitionHash:digest(check.definition),currentStep:check.definition.entry,status:input.mode==='manual'?'paused':'running',attempts:[],createdAt:now(),version:0};
+  if(scenario)r.scenario=scenario;
   this.assertAvailable(r);this.runs.push(r);this.save(r);if(r.status==='running')this.launch(r);return r;
  }
  limit(r){const b=r.definition.blocks.find(b=>b.id===r.currentStep);const visits=r.attempts.filter(a=>a.stepId===r.currentStep).length;const max=b?.harnessStep?.maxVisits||r.definition.diagram.harness.maxVisits;return r.attempts.length>=r.definition.diagram.harness.maxSteps?`전체 실행 한도 ${r.definition.diagram.harness.maxSteps}회에 도달했습니다. (Execution limit)` :visits>=max?`현재 단계 실행 한도 ${max}회에 도달했습니다. (Execution limit)`:'';}
@@ -76,6 +90,7 @@ export class Harness {
  context(r,b,attempt){
   const previous=r.attempts.slice(-5,-1).map(a=>({stepId:a.stepId,attemptId:a.id,status:a.status,chatId:a.chatId,result:a.result,error:a.error}));
   const context={runId:r.id,attemptId:attempt.id,definitionHash:r.definitionHash,target:{diagramId:r.targetDiagramId,blockId:r.targetBlockId},resources:r.resources,request:r.instruction,step:{id:b.id,name:b.name,...b.harnessStep},flow:r.definition.blocks.map(s=>({id:s.id,name:s.name,phase:s.harnessStep.phase,kind:s.harnessStep.kind})),transitions:r.definition.edges,previous};
+  if(r.scenario)context.scenario=r.scenario;
   const relative=`.isp/harness-runs/${r.id}/${attempt.id}.context.json`,file=safeGraphPath(this.workspace,relative);fs.mkdirSync(path.dirname(file),{recursive:true});atomic(file,context);attempt.contextPath=relative;
   return `Execute one ISP Harness step. Run ID: ${r.id}; attempt ID: ${attempt.id}; step ID: ${b.id}; phase: ${b.harnessStep.phase||'(none)'}.\nRead the full execution context from ${JSON.stringify(file)} before working. It contains the task, acceptance conditions, skill paths, pinned target and recent evidence.\nPinned Pipeline ID: ${r.targetDiagramId||'(whole project)'}; block ID: ${r.targetBlockId||'(whole target)'}. Use explicit IDs, not UI selection.\nScope: ${JSON.stringify(r.resources)}. These are cooperative shared-folder scopes, not a filesystem sandbox. Stay within the declared scope; do not change unrelated work. Use typed isp-workspace MCP tools for managed graph changes; use the workspace CLI only for unsupported operations or unavailable MCP.\nTask preview: ${bounded(b.harnessStep.prompt,1400)}\nRead the listed skills. Complete only this step; do not advance/approve harness gates or edit harness state files. Report changed files, evidence paths and limitations. Agent completion is not a test verdict. Full previous logs remain in the referenced run manifests/chats. Never read image bytes for display-only requests.`;
  }
@@ -137,6 +152,12 @@ export function installHarness(app,{current,interaction,broadcast}){
  app.get('/api/harness/runs/:id',(req,res)=>res.json(get().get(req.params.id)));
  app.get('/api/harness/check/:id',(req,res)=>{const {definition,...check}=get().inspect(req.params.id);res.json({...check,steps:definition.blocks.map(b=>({id:b.id,name:b.name,kind:b.harnessStep.kind,phase:b.harnessStep.phase})),entry:definition.entry});});
  app.post('/api/harness/runs',(req,res)=>res.json(get().start(req.body)));
+ app.post('/api/harness/preview',(req,res)=>{
+  const input=startHarness.parse(req.body);
+  if(!!input.scenarioId!==!!input.scenarioVersion)throw Error('scenarioId and scenarioVersion must be supplied together');
+  const scenario=input.scenarioId?scenarioManifest(current().workspace,input.scenarioId,input.scenarioVersion):undefined;
+  res.json({...get().inspect(input.diagramId,scenario),scenario});
+ });
  app.post('/api/harness/runs/:id/:action',async(req,res)=>res.json(await get().control(req.params.id,req.params.action,req.body)));
  app.post('/api/harness/steps/:id',(req,res)=>{
   const {store}=current(),p=store.get(),b=p.blocks.find(b=>b.id===req.params.id);if(!b||p.diagrams.find(d=>d.id===b.diagramId)?.kind!=='harness')throw Error('Harness step not found');

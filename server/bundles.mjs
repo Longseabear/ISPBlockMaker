@@ -27,7 +27,7 @@ export function excluded(name,{includeImages=true,includeVisualizations=true,inc
  if(parts[0]==='project'&&parts[1]==='.isp')return true;
  if(parts[0]==='project'&&['.agents','.claude'].includes(parts[1])&&parts[2]!=='skills')return true;
  if(parts[0]==='.isp'){
-  if(['project.json','activity.json','workspace.json','tracking.json'].includes(parts[1])&&parts.length===2)return false;
+  if(['project.json','activity.json','workspace.json','tracking.json','scenarios.json'].includes(parts[1])&&parts.length===2)return false;
   if(parts[1]==='artifacts')return !includeVisualizations;
   if(parts[1]!=='viewer')return true;
   if(!includeViewer)return true;
