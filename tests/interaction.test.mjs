@@ -20,6 +20,19 @@ test('approvals require an explicit valid answer and cannot be replayed',async t
  await assert.rejects(()=>app.send({chatId:'11111111-1111-4111-8111-111111111111',text:'foreign'}),/작업 폴더/);
 });
 
+for(const pending of ['wait','approve'])test(`a new session completes through app-server while another whole-project session has pending ${pending}`,async t=>{
+ const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'isp-parallel-interaction-')),app=new Interaction({workspace,env:process.env,launch});
+ t.after(async()=>{await app.close();fs.rmSync(workspace,{recursive:true,force:true,maxRetries:20,retryDelay:100});});
+ const first=await app.send({provider:'codex',text:pending}),a=app.chats.find(c=>c.id===first.id);
+ await until(()=>a.busy&&!!a.turnId);
+ const second=await app.send({provider:'codex',text:'hello'}),b=app.chats.find(c=>c.id===second.id);
+ await until(()=>b.status==='completed'&&!b.queue.length);
+ assert.notEqual(a.threadId,b.threadId);assert.equal(a.busy,true);assert.equal(a.items.some(i=>i.type==='agentMessage'),false);
+ assert.equal(b.items.at(-1).text,'Hello world');assert.equal(b.queueReason,'');
+ if(pending==='approve'){assert.equal(app.requests.size,1);app.answer({id:900,decision:'decline'});}else await app.interrupt(a.id);
+ await until(()=>!a.busy);assert.equal(a.status,pending==='approve'?'completed':'interrupted');assert.equal(b.status,'completed');
+});
+
 test('Codex model changes apply to each subsequent turn, including returning to the default',async t=>{
  const workspace=fs.mkdtempSync(path.join(os.tmpdir(),'isp-model-'));const app=new Interaction({workspace,env:process.env,launch});t.after(async()=>{await app.close();fs.rmSync(workspace,{recursive:true,force:true,maxRetries:20,retryDelay:100});});
  const turns=[];const rpc=app.rpc.bind(app);app.rpc=(method,params)=>{if(method==='turn/start')turns.push(params);return rpc(method,params);};

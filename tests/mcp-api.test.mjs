@@ -14,6 +14,54 @@ import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/st
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+test('harness MCP authors a flow, binds work to the caller and keeps user gates separate',{timeout:30000},async t=>{
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'isp-agent-harness-api-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+ const {origin}=await startServer(t,temp,'workspace'),boot=await fetch(origin+'/api/bootstrap').then(r=>r.json()),headers={Authorization:'Bearer '+boot.token,'Content-Type':'application/json'};
+ const clients=[],transports=[];for(let n=0;n<2;n++){const client=new Client({name:'worker-'+n,version:'1'}),transport=new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{Authorization:headers.Authorization}}});await client.connect(transport);clients.push(client);transports.push(transport);}t.after(()=>Promise.all(clients.map(c=>c.close())));
+ const call=async(name,args={},who=0)=>{const value=await clients[who].callTool({name,arguments:args});assert.ok(!value.isError,JSON.stringify(value));return value.structuredContent;};
+ const definition={request_id:crypto.randomUUID(),revision:boot.state.revision,diagramId:'agent-flow',name:'Agent flow',steps:[{id:'work-a',name:'Work',step:{kind:'agent',prompt:'Write a result'},pass:'user-gate'},{id:'user-gate',name:'User review',step:{kind:'manual'},pass:'work-b'},{id:'work-b',name:'Finish',step:{kind:'agent',prompt:'Finish'}}]};
+ const saved=await call('save_harness',definition);assert.deepEqual(saved.check,[]);assert.equal((await call('list_harness_runs')).result.length,0);
+ const r=await call('start_harness',{request_id:crypto.randomUUID(),revision:saved.revision,diagramId:'agent-flow'});assert.equal(r.execution,'attached');
+ const claim=await call('claim_harness_step',{run_id:r.id});assert.equal(claim.step_id,'work-a');assert.equal((await clients[1].callTool({name:'claim_harness_step',arguments:{run_id:r.id,wait_ms:0}})).isError,true);
+ const result={request_id:crypto.randomUUID(),run_id:r.id,attempt_id:claim.attempt_id,claim_id:claim.claim_id,outcome:'completed',summary:'Created test evidence',evidence:['tmp/work.txt']};fs.mkdirSync(path.join(temp,'workspace/tmp'),{recursive:true});fs.writeFileSync(path.join(temp,'workspace/tmp/work.txt'),'actual test evidence');
+ await call('report_harness_step',result);assert.equal((await call('report_harness_step',result)).duplicate,true);
+ const waiting=await call('claim_harness_step',{run_id:r.id});assert.equal(waiting.status,'waiting');assert.equal((await clients[0].callTool({name:'control_harness',arguments:{request_id:crypto.randomUUID(),run_id:r.id,version:1,action:'pass'}})).isError,true);
+ let current=await call('get_harness_run',{run_id:r.id});const response=await fetch(origin+'/api/harness/runs/'+r.id+'/pass',{method:'POST',headers,body:JSON.stringify({version:current.version,attemptId:current.attempts.at(-1).id})});assert.ok(response.ok);
+ const second=await call('claim_harness_step',{run_id:r.id});assert.equal(second.step_id,'work-b');
+ await transports[0].terminateSession();for(let n=0;n<100;n++){current=await call('get_harness_run',{run_id:r.id},1);if(current.status==='paused')break;await new Promise(r=>setTimeout(r,25));}assert.equal(current.status,'paused');
+ await call('control_harness',{request_id:crypto.randomUUID(),run_id:r.id,version:current.version,action:'resume'},1);
+ const renewed=await call('claim_harness_step',{run_id:r.id},1);assert.notEqual(renewed.attempt_id,second.attempt_id);
+ await call('report_harness_step',{...result,request_id:crypto.randomUUID(),attempt_id:renewed.attempt_id,claim_id:renewed.claim_id},1);
+ assert.equal((await call('claim_harness_step',{run_id:r.id},1)).status,'completed');
+});
+
+test('managed harness Terminal uses a real PTY and MCP completion, with archived output',{timeout:30000},async t=>{
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'isp-harness-pty-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
+ const bin=path.join(temp,'bin'),entry=process.platform==='win32'?path.join(bin,'node_modules/@anthropic-ai/claude-code/cli.js'):path.join(bin,'claude');fs.mkdirSync(path.dirname(entry),{recursive:true});
+ fs.writeFileSync(entry,(process.platform==='win32'?'':'#!'+process.execPath+'\n')+fs.readFileSync(new URL('./fixtures/harness-agent-cli.cjs',import.meta.url),'utf8'));if(process.platform!=='win32')fs.chmodSync(entry,0o755);
+ const {origin}=await startServer(t,temp,'workspace',{PATH:bin+path.delimiter+process.env.PATH,ISP_TEST_MCP_SDK_ROOT:path.join(root,'node_modules/@modelcontextprotocol/sdk/dist/esm')}),boot=await fetch(origin+'/api/bootstrap').then(r=>r.json()),headers={Authorization:'Bearer '+boot.token,'Content-Type':'application/json'};
+ const api=async(route,body)=>{const r=await fetch(origin+'/api'+route,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined});const data=await r.json();assert.ok(r.ok,JSON.stringify(data));return data;};
+ const saved=await api('/harness/definition',{revision:boot.state.revision,diagramId:'pty-flow',name:'Terminal flow',steps:[{id:'pty-work',name:'PTY work',step:{kind:'agent',prompt:'Work'}}]});
+ const run=await api('/harness/runs',{diagramId:'pty-flow',revision:saved.revision,execution:'terminal'});let current;
+ for(let n=0;n<300;n++){current=await api('/harness/runs/'+run.id);if(current.status!=='running')break;await new Promise(r=>setTimeout(r,30));}
+ assert.equal(current.status,'completed',JSON.stringify(current));assert.equal(current.attempts[0].report.summary,'PTY worker reported through MCP');assert.ok(current.worker.sessionId);
+ for(let n=0;n<100;n++){if((await api('/terminals')).find(s=>s.sessionId===current.worker.sessionId)?.exited)break;await new Promise(r=>setTimeout(r,20));}
+ assert.equal((await api('/terminals')).find(s=>s.sessionId===current.worker.sessionId).exited,true);
+ const draftRequest={requestId:crypto.randomUUID(),execution:'terminal',provider:'claude',instruction:'Create an editable verification draft'};
+ const draft=await api('/harness/compose',draftRequest),retry=await api('/harness/compose',draftRequest);assert.equal(retry.sessionId,draft.sessionId);
+ let project;for(let n=0;n<100;n++){project=await api('/project');if(project.diagrams.some(d=>d.id==='agent-draft'))break;await new Promise(r=>setTimeout(r,20));}assert.ok(project.blocks.some(b=>b.id==='draft-work'));assert.equal((await api('/harness/runs')).length,1);
+ await fetch(origin+'/api/terminals/'+draft.sessionId,{method:'DELETE',headers});
+ for(let n=0;n<200;n++){if((await api('/terminals')).find(s=>s.sessionId===draft.sessionId)?.exited)break;await new Promise(r=>setTimeout(r,25));}
+ assert.equal((await api('/terminals')).find(s=>s.sessionId===draft.sessionId)?.exited,true);
+
+ const ws=new WebSocket(origin.replace('http:','ws:')+'/ws?token='+boot.token),events=[];t.after(()=>ws.terminate());ws.on('message',data=>events.push(JSON.parse(data)));await once(ws,'open');ws.send(JSON.stringify({type:'start',...current.worker}));
+ for(let n=0;n<100&&!events.some(e=>e.type==='exit');n++)await new Promise(r=>setTimeout(r,20));assert.match(events.find(e=>e.type==='started').buffer,/REPORT_ACCEPTED/);assert.ok(events.some(e=>e.type==='exit'));
+ await fetch(origin+'/api/terminals/'+current.worker.sessionId,{method:'DELETE',headers});
+ events.length=0;ws.send(JSON.stringify({type:'start',...current.worker,requireExisting:true}));
+ for(let n=0;n<100&&!events.some(e=>e.type==='error');n++)await new Promise(r=>setTimeout(r,20));
+ assert.ok(events.some(e=>e.type==='error'));assert.ok(!events.some(e=>e.type==='started'));assert.ok(!(await api('/terminals')).some(s=>s.sessionId===current.worker.sessionId));
+});
+
 test('scenario MCP CRUD preserves versions, retry identity and text-only handoff through the authenticated API',{timeout:30000},async t=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'isp-scenario-api-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true,maxRetries:10,retryDelay:100}));
  const {origin}=await startServer(t,temp,'workspace');
@@ -30,7 +78,14 @@ test('scenario MCP CRUD preserves versions, retry identity and text-only handoff
  const response=await fetch(origin+'/api/project',{method:'PUT',headers:{Authorization:'Bearer '+boot.token,'Content-Type':'application/json'},body:JSON.stringify({...p,diagrams:[...p.diagrams,diagram],blocks:[...p.blocks,block]})});assert.ok(response.ok);
  const preview=await client.callTool({name:'preview_harness_scenario',arguments:{diagramId:diagram.id,scenarioId:scenario.id,scenarioVersion:1}});assert.ok(preview.structuredContent.ok,JSON.stringify(preview));
  const started=await client.callTool({name:'start_harness',arguments:{request_id:crypto.randomUUID(),revision:preview.structuredContent.revision,diagramId:diagram.id,scenarioId:scenario.id,scenarioVersion:1,mode:'manual'}});assert.ok(!started.isError,JSON.stringify(started));assert.equal(started.structuredContent.scenario.hash,manifest.structuredContent.hash);
+ const tools=await client.listTools();assert.ok(tools.tools.some(t=>t.name==='list_harness_block_types'));
+ const catalogue=await client.callTool({name:'list_harness_block_types',arguments:{}});assert.ok(catalogue.structuredContent.types.some(t=>t.id==='scenario.load'));
+ const updated=await client.callTool({name:'update_block',arguments:{request_id:crypto.randomUUID(),revision:preview.structuredContent.revision,block_id:'review',patch:{harnessStep:{kind:'action',blockType:'scenario.load',config:{scenarioId:scenario.id,scenarioVersion:1}}}}});assert.ok(!updated.isError,JSON.stringify(updated));
+ const nodeRun=await client.callTool({name:'start_harness',arguments:{request_id:crypto.randomUUID(),revision:updated.structuredContent.revision,diagramId:diagram.id,mode:'manual'}});assert.ok(!nodeRun.isError,JSON.stringify(nodeRun));
  assert.ok(!(await client.callTool({name:'delete_scenario',arguments:{request_id:crypto.randomUUID(),scenario_id:scenario.id,expectedVersion:1}})).isError);
+ const resumed=await client.callTool({name:'control_harness',arguments:{request_id:crypto.randomUUID(),run_id:nodeRun.structuredContent.id,version:nodeRun.structuredContent.version,action:'resume'}});assert.ok(!resumed.isError,JSON.stringify(resumed));
+ let result;for(let i=0;i<100;i++){result=await client.callTool({name:'get_harness_run',arguments:{run_id:nodeRun.structuredContent.id}});if(result.structuredContent.status==='completed')break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(result.structuredContent.status,'completed');assert.equal(result.structuredContent.executionContext.values.gain,8);
  assert.equal((await client.callTool({name:'list_scenarios',arguments:{}})).structuredContent.scenarios.length,0);
 });
 

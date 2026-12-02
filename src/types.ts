@@ -3,7 +3,7 @@ export type Port = {
   name: string;
   type: "image" | "mask" | "signal";
 };
-export type HarnessStep={phase?:string;acceptance?:string;inputNotes?:string;outputNotes?:string;provider?:'inherit'|'claude'|'codex';maxVisits?:number;review?:boolean;kind:'agent'|'run'|'manual';prompt:string;skills:string[];recipeId:string;parameters:Record<string,string|number|boolean>;timeoutSeconds:number};
+export type HarnessStep={phase?:string;acceptance?:string;inputNotes?:string;outputNotes?:string;provider?:'inherit'|'claude'|'codex';maxVisits?:number;review?:boolean;kind:'agent'|'run'|'manual'|'action';blockType?:string;blockTitle?:string;config?:Record<string,unknown>;contextBindings?:Record<string,string>;prompt:string;skills:string[];recipeId:string;parameters:Record<string,string|number|boolean>;timeoutSeconds:number};
 export type Block = {
   harnessStep?:HarnessStep;
   diagramId?: string;

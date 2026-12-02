@@ -92,6 +92,7 @@ async function stopTerminals() {
   mcpAgents.clear();
   for (const session of sessions.values()) {
     clearTimeout(session.timer);
+    if(session.exited)continue;
     try { session.pty.kill();session.mcpCleanup?.(); } catch {}
   }
   sessions.clear();
@@ -132,7 +133,7 @@ app.use("/api", (req, res, next) => {
   if (workspaceRecoveryError) return res.status(503).json({error:workspaceRecoveryError});
   if (workspaceReplacing) return res.status(409).json({error:"번들에서 작업 폴더를 복원 중입니다. 잠시 후 다시 시도하세요."});
   if (req.path === "/bootstrap" && req.method === "GET") return next();
-  if (!authorized(req) && !(req.path.startsWith('/shared-terminals')&&(req.mcpActor=mcpAgents.authenticate(req.headers.authorization?.replace(/^Bearer /,'')))))
+  if (!authorized(req) && !((req.path.startsWith('/shared-terminals')||req.path.startsWith('/harness/agent/'))&&(req.mcpActor=mcpAgents.authenticate(req.headers.authorization?.replace(/^Bearer /,'')))))
     return res
       .status(401)
       .json({ error: "Missing or invalid local session token" });
@@ -199,6 +200,7 @@ installBundleImport(app,{
     workspaceReplacing=true;versionChanging=true;
     try {
       for(const session of sessions.values()) {
+        if(session.exited)continue;
         if(process.platform==='win32')await promisify(execFile)('taskkill.exe',['/PID',String(session.pty.pid),'/T','/F'],{windowsHide:true,timeout:5000}).catch(()=>{});
       }
       await stopTerminals();
@@ -288,7 +290,7 @@ app.post("/api/activity/summaries",(req,res)=>{
 });
 
 
-const harness=installHarness(app,{current:()=>({workspace,store}),interaction:()=>interaction.get(),broadcast:()=>broadcast()});
+const harness=installHarness(app,{current:()=>({workspace,store}),interaction:()=>interaction.get(),broadcast:()=>broadcast(),presentImage:input=>viewer.requestCommand(input),launchTerminal:launchHarnessTerminal,finishTerminal:finishHarnessTerminal,terminalAlive:id=>!!sessions.get(id)&&!sessions.get(id).exited,agentAlive:id=>mcpAgents.alive(id)});
 function broadcast() {
   const message = JSON.stringify({ type: "state", state: store.get() });
   for (const client of wss.clients)
@@ -319,14 +321,14 @@ app.post('/api/diagrams/:id/select',(req,res)=>{const state=store.diagram('selec
 app.get("/api/project", (req, res) => res.json(store.get()));
 app.post('/api/graph/operations',(req,res)=>{const result=applyGraphOperations(store,req.body);broadcast();res.json(result);});
 app.get("/api/terminals", (req, res) => res.json(
-  [...sessions].map(([sessionId, session]) => ({sessionId, agent: session.agent, blockId: session.blockId})),
+  [...sessions].map(([sessionId, session]) => ({sessionId, agent: session.agent, blockId: session.blockId,...(session.harnessTask?{requireExisting:true,exited:!!session.exited,title:session.harnessTask.title,harnessRunId:session.harnessTask.runId}:{})})),
 ));
 installSharedTerminals(app,sharedTerminals);
 app.delete("/api/terminals/:id", (req, res) => {
   if (versionChanging) throw new Error("버전 전환 중에는 터미널을 종료할 수 없습니다.");
   const id = z.string().uuid().parse(req.params.id);
   const session = sessions.get(id);
-  if (session) stopTerminalSession(session);
+  if (session?.exited)sessions.delete(id);else if (session) stopTerminalSession(session);
   res.json({ok: true});
 });
 app.get("/api/diagnostics/performance", (_req,res)=>res.json(performanceDiagnostics.snapshot()));
@@ -441,6 +443,7 @@ app.post("/api/workspace", async (req, res) => {
   for (const session of sessions.values()) {
     clearTimeout(session.timer);
     try {
+      if(session.exited)continue;
       session.pty.kill();
       session.mcpCleanup?.();
     } catch {}
@@ -985,12 +988,28 @@ const send = (socket, message) => {
   if (socket.readyState === WebSocket.OPEN)
     socket.send(JSON.stringify(message));
 };
-function stopTerminalSession(session) {
-  if(session.recipeRequest && process.platform==='win32') {
-    execFile('taskkill.exe',['/PID',String(session.pty.pid),'/T','/F'],{windowsHide:true,timeout:5000},()=>{try{session.pty.kill();}catch{}});
-  } else session.pty.kill();
+function launchHarnessTerminal({provider,prompt,runId,attemptId,stepName,blockId=''}) {
+  const sessionId=crypto.randomUUID(),folder=safeGraphPath(workspace,'.isp/harness-prompts');
+  fs.mkdirSync(folder,{recursive:true});const file=path.join(folder,sessionId+'.txt');fs.writeFileSync(file,prompt,{flag:'wx'});
+  const title=runId?'하네스 · '+(stepName||runId.slice(0,8)):'하네스 초안';
+  try{return {...startTerminal(null,{sessionId,agent:provider,blockId},undefined,{runId,attemptId,title,prompt:`Read the ISP task instructions from ${JSON.stringify(file)} and carry them out.`,promptFile:file}),title};}
+  catch(e){fs.rmSync(file,{force:true});throw e;}
 }
-function startTerminal(socket, message, recipeRequest) {
+async function finishHarnessTerminal(id) {
+  // Let the MCP report response reach the CLI before retiring its dedicated PTY.
+  await new Promise(resolve=>setTimeout(resolve,350));const session=sessions.get(id);if(!session?.harnessTask||session.exited)return;
+  stopTerminalSession(session);const deadline=Date.now()+5000;
+  while(!session.exited&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
+  if(!session.exited)throw Error('하네스 터미널 종료를 확인하지 못했습니다. 실행을 일시정지합니다.');
+}
+function stopTerminalSession(session) {
+  if(session.exited)return;
+  if((session.recipeRequest||session.harnessTask) && process.platform==='win32') {
+    execFile('taskkill.exe',['/PID',String(session.pty.pid),'/T','/F'],{windowsHide:true,timeout:5000},error=>{if(error&&!session.exited)try{session.pty.kill();}catch{}});
+  } else if(session.harnessTask&&process.platform!=='win32') {try{process.kill(-session.pty.pid,'SIGTERM');}catch{session.pty.kill();}}
+  else session.pty.kill();
+}
+function startTerminal(socket, message, recipeRequest, task) {
   const { sessionId, agent, blockId } = z
     .object({
       sessionId: z.string().uuid(),
@@ -999,10 +1018,11 @@ function startTerminal(socket, message, recipeRequest) {
     })
     .parse(message);
   let session = sessions.get(sessionId);
+  if(!session&&message.requireExisting)throw new Error('이 하네스 터미널의 출력 버퍼가 만료됐습니다. 실행 기록과 결과 파일을 확인하세요.');
   if (!session) {
-    if (sessions.size >= 8)
+    if ([...sessions.values()].filter(s=>!s.exited).length >= 8)
       throw new Error("터미널은 최대 8개까지 실행할 수 있습니다.");
-    contextFor(store.get(), blockId);
+    if(blockId||!task)contextFor(store.get(), blockId);
     const env = {
       ...process.env,
       ISP_API_URL: origin,
@@ -1027,10 +1047,11 @@ function startTerminal(socket, message, recipeRequest) {
             : agent,
         ]
       : recipeRequest ? [env.ISP_RECIPE_RUNNER] : ["-i"];
-    const identity=agent==='shell'?null:mcpAgents.issue(agent+' · '+sessionId.slice(0,8),'terminal:'+sessionId);
+    const identity=agent==='shell'?null:mcpAgents.issue(agent+' · '+sessionId.slice(0,8),task?.runId?'harness:'+task.runId:'terminal:'+sessionId,'terminal:'+sessionId);
     if(identity)env.ISP_MCP_AGENT_TOKEN=identity.token;
     let mcp;
     try{mcp=agent==='shell'?null:prepareMcpLaunch(workspace,agent,sessionId,env);}catch(error){if(identity)mcpAgents.revoke(identity.id);throw error;}
+    if(task?.prompt){if(!mcp?.launch)throw Error('A managed agent launch is required');mcp.launch.args.push(task.prompt);}
     let processPty;
     try { processPty = pty.spawn(mcp?.launch?.command||command, mcp?.launch?.args||args, {
       name: "xterm-256color",
@@ -1042,6 +1063,7 @@ function startTerminal(socket, message, recipeRequest) {
     session = {
       pty: processPty,
       recipeRequest,
+      harnessTask:task,
       mcpRevision:mcp?.revision??0,mcpNames:mcp?.names||[],mcpCleanup:mcp?.cleanup,
       sockets: new Set(),
       buffer: "",
@@ -1062,9 +1084,11 @@ function startTerminal(socket, message, recipeRequest) {
     processPty.onExit(({ exitCode }) => {
       clearTimeout(terminal.timer);
       terminal.mcpCleanup?.();
-      if(identity)mcpAgents.revoke(identity.id);
+      if(terminal.harnessTask?.promptFile)fs.rmSync(terminal.harnessTask.promptFile,{force:true});
+      if(identity){if(sharedTerminals.list().some(s=>s.agentId===identity.id))mcpAgents.revoke(identity.id);else mcpAgents.forget(identity.id);}
       if(terminal.recipeRequest)fs.unlink(terminal.recipeRequest,()=>{});
-      sessions.delete(sessionId);
+      if(terminal.harnessTask){terminal.exited=true;terminal.exitCode=exitCode;for(const [id,s] of [...sessions].filter(([,s])=>s.exited).slice(0,-20))sessions.delete(id);}
+      else sessions.delete(sessionId);
       for (const client of terminal.sockets)
         send(client, { type: "exit", exitCode });
     });
@@ -1073,6 +1097,7 @@ function startTerminal(socket, message, recipeRequest) {
         `function isp() { node "$ISP_CLI" "$@"; }\n${agent === "shell" ? "" : agent + "\n"}`,
       );
   }
+  if(!socket)return {sessionId,agent,blockId};
   clearTimeout(session.timer);
   // One input owner: a refreshed/duplicated tab takes over without killing the PTY.
   for (const previous of session.sockets) {
@@ -1088,6 +1113,7 @@ function startTerminal(socket, message, recipeRequest) {
     agent: session.agent,
     cols: session.pty.cols, rows: session.pty.rows, buffer: session.buffer,
   });
+  if(session.exited)send(socket,{type:'exit',exitCode:session.exitCode});
 }
 server.on("upgrade", (req, socket, head) => {
   const url = new URL(req.url, origin);
@@ -1130,6 +1156,7 @@ wss.on("connection", (socket) => {
       }
       const session = sessions.get(socket.sessionId);
       if (!session || !session.sockets.has(socket)) throw new Error("터미널을 먼저 시작하세요.");
+      if(session.exited){if(message.type==='resize')return;throw new Error('종료된 하네스 터미널입니다. 실행 기록을 확인하거나 새 실행을 시작하세요.');}
       if (message.type === "input")
         session.pty.write(z.string().max(65536).parse(message.data));
       else if (message.type === "resize")
@@ -1213,6 +1240,7 @@ async function shutdown() {
   await reportSharing.stop();
   for (const session of sessions.values()) {
     clearTimeout(session.timer);
+    if(session.exited)continue;
     if (process.platform === "win32") {
       await promisify(execFile)("taskkill.exe", ["/PID", String(session.pty.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }).catch(() => {});
     }

@@ -38,6 +38,7 @@ export function registerLocalTools(tool,api,mutate){
   tool('acknowledge_crop_selection','Mark the exact delivered selection consumed only after handling it. A stale selection ID is rejected.',{request_id:z.string().uuid(),selection_id:z.string().uuid(),resolution:z.string().max(4000)},input=>mutate('acknowledge_crop_selection',input,()=>post(`/api/viewer/crop-selection/${input.selection_id}/ack`,{resolution:input.resolution})),false);
  }
  tool('list_harness_runs','List workspace harness execution states.',{},()=>get('/api/harness/runs'));
+ tool('list_harness_block_types','Discover available workflow function blocks, their config fields and context outputs. Saved Runs also appear as named recipe blocks. Use edit_graph to create action steps with blockType/config and optional contextBindings.',{},()=>get('/api/harness/block-types'));
  tool('get_harness_run','Inspect one harness run and its current step.',{run_id:id},({run_id})=>get(`/api/harness/runs/${segment(run_id)}`));
 }
 

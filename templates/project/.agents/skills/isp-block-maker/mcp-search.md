@@ -15,6 +15,7 @@
 | Split / merge pending JOBs | `restructure_jobs` |
 | Manage project skills | `list_project_skills`, `get_project_skill`, `save_project_skill`, `delete_project_skill` |
 | Check graph/source consistency | `check_graph` |
+| Discover function blocks and project Run block types | `list_harness_block_types` |
 | Export / import harness definitions | `export_harness`, `import_harness` |
 | Manage ISP settings and ordered image sets | `list_scenarios`, `save_scenario`, `delete_scenario` |
 | Hand off a scenario or preflight its run | `get_scenario_manifest`, `preview_harness_scenario` |
@@ -89,3 +90,5 @@ Checkpoint restoration and version switching require the current preview snapsho
 Management tools use existing API validation and the mutation ledger. Skill updates require the version hash read (`null` only on creation); framework skills remain read-only. JOB split/merge retains request lineage and only accepts pending jobs. Omit `block_id` for global work. Creation/registration never implies execution or successful validation.
 
 The CLI remains available for human use and standalone filesystem operations (offline report generation, archive import/export, local recipe execution, launcher/setup). These are not an extra step after a successful MCP call. MCP connects persistently to the server; its internal loopback API adapter preserves existing validation without launching a CLI process for each tool.
+
+Harness authoring: `save_harness` fills a compact definition with automatic ports/layout. Execution: `start_harness` defaults to this MCP agent (`execution: attached`), followed by `claim_harness_step` and `report_harness_step`. Use `control_harness` for pause/stop/resume; user gates stay in the app. See [harness-workflows.md](harness-workflows.md).

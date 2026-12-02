@@ -91,15 +91,16 @@ export function installViewerSession(app,{current,present,read,write,findImage,f
     if(fs.statSync(live.paths.image).size>1024*1024)return res.json({live,imageSupported:false,inlineLimitBytes:1024*1024,instruction:'This PNG exceeds the 1 MiB inline image limit. Read live.paths.image with an image-capable tool, resize it locally, or request a smaller current view. Never print its bytes/base64 into text context.'});
     res.json({live,content:[{type:'text',text:JSON.stringify(live)},{type:'image',mimeType:'image/png',data:fs.readFileSync(live.paths.image).toString('base64')}]});
   });
-  app.post('/api/viewer/commands',(req,res)=>{
-    const input=z.object({imageId:z.string().uuid(),zoom:z.number().min(.1).max(512).optional(),zoomPercent:z.number().min(1).max(51200).optional(),pixelValues:z.boolean().optional(),pixels:z.object({bitDepth:z.number().int().min(8).max(16).optional(),pattern:z.enum(['GRBG','RGGB','GBRG','BGGR']).optional(),group:z.union([z.literal(1),z.literal(2),z.literal(4)]).optional(),alignment:z.enum(['lsb','msb']).optional()}).strict().refine(p=>Object.keys(p).length>0,'Provide pixel settings').optional(),center:point.optional(),fit:z.boolean().optional(),render:render.optional(),highlights:highlights.optional(),message:z.string().max(4000).default(''),show:z.boolean().default(true)}).strict().refine(c=>[c.zoom!==undefined,c.zoomPercent!==undefined,c.fit===true].filter(Boolean).length<=1,'Choose only zoomPercent, zoom or fit').parse(req.body);
+  function requestCommand(raw){
+    const input=z.object({imageId:z.string().uuid(),zoom:z.number().min(.1).max(512).optional(),zoomPercent:z.number().min(1).max(51200).optional(),pixelValues:z.boolean().optional(),pixels:z.object({bitDepth:z.number().int().min(8).max(16).optional(),pattern:z.enum(['GRBG','RGGB','GBRG','BGGR']).optional(),group:z.union([z.literal(1),z.literal(2),z.literal(4)]).optional(),alignment:z.enum(['lsb','msb']).optional()}).strict().refine(p=>Object.keys(p).length>0,'Provide pixel settings').optional(),center:point.optional(),fit:z.boolean().optional(),render:render.optional(),highlights:highlights.optional(),message:z.string().max(4000).default(''),show:z.boolean().default(true)}).strict().refine(c=>[c.zoom!==undefined,c.zoomPercent!==undefined,c.fit===true].filter(Boolean).length<=1,'Choose only zoomPercent, zoom or fit').parse(raw);
     const image=findImage(input.imageId);if(input.center&&(input.center.x>=image.spec.width||input.center.y>=image.spec.height))throw new Error('Center is outside the source image');
     input.highlights?.forEach(r=>checkRegion(r,image.spec));
     const effectiveImage=input.pixels?reinterpret(image,input.pixels):image;
     const command={...input,imageId:effectiveImage.id,sourceImageId:image.id,imageSpec:effectiveImage.spec,id:crypto.randomUUID(),status:'pending',createdAt:new Date().toISOString()};
     write('commands',[...read('commands').slice(-99),command]);
-    res.status(201).json({...command,delivered:input.show?present('',input.message,command.id):0});
-  });
+    return {...command,delivered:input.show?present('',input.message,command.id):0};
+  }
+  app.post('/api/viewer/commands',(req,res)=>res.status(201).json(requestCommand(req.body)));
   const command=id=>{const c=read('commands').find(c=>c.id===id);if(!c)throw new Error('Viewer command not found');return c;};
   app.get('/api/viewer/commands/:id',(req,res)=>res.json(command(req.params.id)));
   app.post('/api/viewer/commands/:id/show',(req,res)=>{const c=command(req.params.id);c.status='pending';delete c.acknowledgedAt;write('commands',read('commands').map(x=>x.id===c.id?c:x));res.json({delivered:present('',c.message,c.id)});});
@@ -129,5 +130,5 @@ export function installViewerSession(app,{current,present,read,write,findImage,f
     res.json({snapshot:s,content:[{type:'text',text:JSON.stringify({...s,paths:undefined})},{type:'image',mimeType:'image/png',data:fs.readFileSync(file).toString('base64')}]});
   });
   app.delete('/api/viewer/views/:id',(req,res)=>{const s=snapshot(req.params.id);write('views',read('views').filter(x=>x.id!==s.id));for(const f of ['view.png','metadata.json'])fs.rmSync(path.join(folder(),'views',s.id,f),{force:true});res.json({removed:s.id});});
-  return {resetSession(){live=null;liveWorkspace='';}};
+  return {requestCommand,resetSession(){live=null;liveWorkspace='';}};
 }

@@ -2,8 +2,9 @@ import {useTerminalKeyboard} from './terminal-keyboard';
 import {SharedTerminals} from './SharedTerminals';
 import {installNavigationShortcuts} from './navigation-shortcuts';
 import {PortNames} from './PortNames';
-import {HarnessPanel,HarnessStepEditor,HarnessStatus,harnessStatus} from './Harness';
+import {HarnessPanel,HarnessStepEditor,HarnessStatus,harnessStatus,type HarnessWorker} from './Harness';
 import {Scenarios} from './Scenarios';
+import {HarnessBlockPicker} from './HarnessBlocks';
 import {DiagramTabs} from './DiagramTabs';
 import {Runs} from './Runs';
 import {Interaction} from './Interaction';
@@ -162,7 +163,7 @@ function BlockNode({ data, selected }: NodeProps<FlowNode>) {
         </div>
       </div>
       <div className="node-bottom">
-        <span>{b.harnessStep?({agent:"에이전트",run:"Run 검증",manual:"사용자 확인"}[b.harnessStep.kind]):b.status === "implemented" ? "IMPLEMENTED" : "DRAFT"}</span>
+        <span>{b.harnessStep?(b.harnessStep.kind==="action"?(b.harnessStep.blockTitle||b.harnessStep.blockType||"기능 블록"):({agent:"에이전트",run:"Run 검증",manual:"사용자 확인"}[b.harnessStep.kind])):b.status === "implemented" ? "IMPLEMENTED" : "DRAFT"}</span>
         <span>{b.harnessStep?(b.harnessStep.phase||b.id):Object.keys(b.parameters).length+" params"}</span>
       </div>
     </div>
@@ -829,7 +830,7 @@ function Inspector({
   );
 }
 
-type TerminalSession = {sessionId: string; agent: string; blockId: string};
+type TerminalSession = {sessionId: string; agent: string; blockId: string; title?:string; requireExisting?:boolean};
 
 function TerminalPanel(props: {
   active: boolean;
@@ -897,7 +898,7 @@ function TerminalPanel(props: {
     <div className="terminal-tabs" role="tablist" aria-label="터미널 세션" title="이전/다음 탭: Alt+←/→">
       {tabs.map((tab, i) => <div className="terminal-tab" key={tab.sessionId}>
         <button role="tab" id={'tab-' + tab.sessionId} aria-controls={'pane-' + tab.sessionId} aria-selected={selectedTab === tab.sessionId}
-          onClick={() => setSelectedTab(tab.sessionId)} title={tab.blockId}>{tab.agent === 'shell' ? 'Shell' : tab.agent} {i + 1}</button>
+          onClick={() => setSelectedTab(tab.sessionId)} title={tab.blockId}>{tab.title||(tab.agent === 'shell' ? 'Shell' : tab.agent)+' '+(i+1)}</button>
         <button aria-label={`터미널 ${i + 1} 종료 및 닫기`} title="프로세스 종료 및 탭 닫기" disabled={!!closing}
           onClick={() => closeTab(tab.sessionId)}><X size={12}/></button>
       </div>)}
@@ -954,6 +955,7 @@ function TerminalPane({
     sessionId: string;
     agent: string;
     blockId: string;
+    requireExisting?:boolean;
   } | null>(null);
   const runningRef = useRef(false);
   const autoStarted = useRef(false);
@@ -1134,6 +1136,7 @@ function TerminalPane({
     if (!online || starting) return;
     active.current = {
       sessionId: session.sessionId,
+      requireExisting:session.requireExisting,
       agent: nextAgent,
       blockId: block.id,
     };
@@ -1255,6 +1258,7 @@ function ArtifactInformation({ artifact, revision, relatedArtifacts, onDelete }:
 }
 
 function App() {
+  const [blockPicker,setBlockPicker]=useState(false);
   useEffect(installNavigationShortcuts, []);
   const [boardMenu,setBoardMenu]=useState<{id:string;x:number;y:number}|null>(null);
   const flowRef = useRef<ReactFlowInstance<FlowNode> | null>(null);
@@ -1319,6 +1323,7 @@ function App() {
   function changeWorkMode(mode:'interaction'|'terminal'){setWorkMode(mode);setFocus('');setVisualizationExpanded(false);setWorkPanelExpanded(false);if(mode==='terminal'){setLayout(l=>({...l,terminal:true}));}}
   const compactPreview = workMode==='terminal'&&(view === "artifacts" || view === "viewer");
   const [runTerminal,setRunTerminal]=useState<TerminalSession|null>(null);
+  function openHarnessWorker(worker:HarnessWorker){if(worker.execution==='terminal'&&worker.sessionId){setRunTerminal({sessionId:worker.sessionId,agent:worker.agent||'shell',blockId:worker.blockId||'',title:worker.title,requireExisting:true});if(workMode!=='terminal')changeWorkMode('terminal');}else if(worker.chatId){if(workMode!=='interaction')changeWorkMode('interaction');setTimeout(()=>window.dispatchEvent(new CustomEvent('isp-open-chat',{detail:worker.chatId})),0);}}
   const [mcpVisited,setMcpVisited]=useState(false);
   const [searchVisited,setSearchVisited]=useState(false);
   useEffect(()=>{if(view==='search')setSearchVisited(true);},[view]);
@@ -1631,9 +1636,11 @@ function App() {
     setPending(true);
     try {
       await api("/project", transform(projectRef.current), "PUT");
+      return true;
     } catch (error) {
       notify(String(error));
       accept(await api<Project>("/project"));
+      return false;
     } finally {
       setPending(false);
     }
@@ -1649,6 +1656,11 @@ function App() {
     api("/selection", { blockId: id }).catch((e) => notify(String(e)));
   }
   function addBlock() {
+    if(dirty||pending)return notify('현재 변경을 먼저 저장하세요.');
+    if(project?.diagrams.find(d=>d.id===project.selectedDiagramId)?.kind==='harness')setBlockPicker(true);
+    else createBlock();
+  }
+  function createBlock(preset?:Partial<NonNullable<Block['harnessStep']>>) {
     if(!project)return;
     if (dirty) return notify("현재 블록의 변경을 먼저 저장하세요.");
     const id = `block-${crypto.randomUUID().slice(0, 8)}`;
@@ -1657,8 +1669,8 @@ function App() {
     const block: Block = {
       id,
       diagramId: project.selectedDiagramId||"main",
-      name: harnessDiagram?'New step':'New block',
-      ...(harnessDiagram?{harnessStep:{kind:'manual' as const,prompt:'',skills:[],recipeId:'',parameters:{},timeoutSeconds:1800}}:{}),
+      name: harnessDiagram?(preset?.blockTitle||'New step'):'New block',
+      ...(harnessDiagram?{harnessStep:{kind:'manual' as const,prompt:'',skills:[],recipeId:'',parameters:{},timeoutSeconds:1800,...preset}}:{}),
       description: "블록의 역할을 설명하세요.",
       principle: "",
       implementation: "",
@@ -1668,7 +1680,7 @@ function App() {
       parameters: {},
       position: { x: 80+(existing%3)*380, y: 80+Math.floor(existing/3)*340 },
     };
-    mutate((p) => ({ ...p, blocks: [...p.blocks, block] }));
+    void mutate((p) => ({ ...p, blocks: [...p.blocks, block] })).then(ok=>{if(ok)selectBlock(id);});
   }
   async function runDemo() {
     setDemoBusy(true);
@@ -1832,6 +1844,7 @@ function App() {
           </details>
           <BundleShare api={api} token={token} dirty={dirty || pending} />
           <Scenarios key={workspacePath} api={api} project={project} disabled={dirty||pending}/>
+          {blockPicker&&<HarnessBlockPicker api={api} onClose={()=>setBlockPicker(false)} onChoose={step=>{setBlockPicker(false);createBlock(step);}}/>}
           <VersionControl api={api} revision={project.revision} dirty={dirty} />
           <HarnessStatus api={api} disabled={dirty||pending} onShow={()=>{switchView("graph");setWorkPanelOpen(true);}}/>
           <span className="saved">
@@ -2023,8 +2036,8 @@ function App() {
                 <CodeView project={project} initialId={selected} api={api} />
               ) : view === "graph" ? (
                 <div className="graph-area">
-                  <DiagramTabs project={project} api={api} disabled={dirty||pending}/>
-                  <HarnessPanel project={project} api={api} disabled={dirty||pending}/>
+                  <DiagramTabs project={project} api={api} disabled={dirty||pending} execution={workMode} onWorker={openHarnessWorker}/>
+                  <HarnessPanel project={project} api={api} disabled={dirty||pending} execution={workMode} onWorker={openHarnessWorker}/>
                   {boardMenu&&<div className="board-menu-scrim" onClick={()=>setBoardMenu(null)} onContextMenu={e=>{e.preventDefault();setBoardMenu(null);}}><div role="menu" className="board-context-menu" style={{left:boardMenu.x,top:boardMenu.y}} onClick={e=>e.stopPropagation()}><small>{boardMenu.id}</small><button role="menuitem" disabled={dirty||pending} onClick={()=>{selectBlock(boardMenu.id);setBoardMenu(null);}}>설명 / 포트 편집</button><button role="menuitem" disabled={dirty||pending} onClick={()=>{selectBlock(boardMenu.id);setRequestTarget({id:boardMenu.id,nonce:Date.now()});setBoardMenu(null);}}>요청 남기기</button><button role="menuitem" disabled={dirty||pending} onClick={()=>{addBlock();setBoardMenu(null);}}>블록 추가</button><button role="menuitem" disabled={dirty||pending} onClick={()=>{const id=boardMenu.id;setBoardMenu(null);if(window.confirm('블록과 연결을 삭제할까요? '+id))mutate(p=>({...p,blocks:p.blocks.filter(b=>b.id!==id),edges:p.edges.filter(e=>e.source!==id&&e.target!==id)}));}}>블록 삭제…</button><button role="menuitem" onClick={()=>setBoardMenu(null)}>닫기</button></div></div>}
                   <div className="flow-wrap">
                     <ReactFlow<FlowNode>

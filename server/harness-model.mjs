@@ -8,7 +8,11 @@ export const harnessConfig=z.object({
  resources:z.array(z.string().min(1).max(500)).max(30).default([]),
 }).default({entry:'',maxSteps:30,maxVisits:3,resources:[]});
 export const harnessStep=z.object({
- kind:z.enum(['agent','run','manual']).default('manual'),
+ kind:z.enum(['agent','run','manual','action']).default('manual'),
+ blockType:z.string().max(100).default(''),
+ blockTitle:z.string().max(200).default(''),
+ config:z.record(z.string(),z.json()).default({}).refine(v=>JSON.stringify(v).length<=32000,'Block configuration exceeds 32 KiB'),
+ contextBindings:z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),z.string().regex(/^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/).max(300)).default({}),
  prompt:z.string().max(20000).default(''),
  phase:z.string().max(80).default(''),
  acceptance:z.string().max(6000).default(''),
@@ -25,6 +29,7 @@ export const harnessStep=z.object({
 export const startHarness=z.object({
  diagramId:key,targetBlockId:z.string().default(''),targetDiagramId:z.string().default(''),
  mode:z.enum(['automatic','manual']).default('automatic'),provider:z.enum(['claude','codex']).default('claude'),
+ execution:z.enum(['interaction','terminal','attached']).default('interaction'),
  instruction:z.string().max(10000).default(''),
  revision:z.number().int().optional(),requestId:z.string().uuid().optional(),
  scenarioId:z.string().uuid().optional(),scenarioVersion:z.number().int().positive().optional(),

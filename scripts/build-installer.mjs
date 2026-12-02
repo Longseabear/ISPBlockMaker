@@ -19,9 +19,8 @@ for(const name of ["dist","server","templates","package.json","ISPBlockMaker.exe
 }
 fs.mkdirSync(path.join(app,"scripts"));
 fs.mkdirSync(path.join(app,"docs"));
-fs.copyFileSync(path.join(root,"docs","personal-agent-api.md"),path.join(app,"docs","personal-agent-api.md"));
-fs.copyFileSync(path.join(root,"docs","shared-terminals.md"),path.join(app,"docs","shared-terminals.md"));
-fs.copyFileSync(path.join(root,"docs","agent-bridge-audit.md"),path.join(app,"docs","agent-bridge-audit.md"));
+for(const name of ["personal-agent-api.md","shared-terminals.md","agent-bridge-audit.md","scenarios.md","harness-blocks.md"])
+  fs.copyFileSync(path.join(root,"docs",name),path.join(app,"docs",name));
 for(const name of ["agent-shell.mjs","isp.mjs","start-local.mjs","workspace-cli.mjs","recipe-terminal.mjs","benchmark-agent-bridge.mjs"]) fs.copyFileSync(path.join(root,"scripts",name),path.join(app,"scripts",name));
 fs.copyFileSync(process.execPath,path.join(app,"node.exe"));
 const lock=JSON.parse(fs.readFileSync(path.join(root,"package-lock.json"),"utf8"));

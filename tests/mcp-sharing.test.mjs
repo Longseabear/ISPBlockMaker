@@ -13,7 +13,7 @@ test('LAN sharing is opt-in, read-only, capability-protected and revocable',asyn
  assert.equal((await fetch(url,{method:'POST',headers:{Origin:'http://other.example'}})).status,403);
  const client=new Client({name:'public-test',version:'1'});t.after(()=>client.close());await client.connect(new StreamableHTTPClientTransport(new URL(url)));
  const {tools}=await client.listTools();assert.ok(tools.length>0);assert.ok(tools.every(t=>t.annotations.readOnlyHint));assert.equal(tools.some(t=>t.name==='control_viewer'),false);
- for(const name of ['list_scenarios','get_scenario_manifest','save_scenario','delete_scenario','preview_harness_scenario'])assert.equal(tools.some(t=>t.name===name),false);
+ for(const name of ['list_scenarios','get_scenario_manifest','save_scenario','delete_scenario','preview_harness_scenario','list_harness_block_types'])assert.equal(tools.some(t=>t.name===name),false);
  await client.callTool({name:'search_workspace',arguments:{query:'noise'}});assert.deepEqual(calls,[{public:true}]);
  const rotated=await sharing.rotate();assert.notEqual(rotated.urls[0],url);assert.equal((await fetch(url,{method:'POST',headers:{Connection:'close'}})).status,404);
  await client.close();context={...context,store:{get:()=>({revision:2,diagrams:[]})}};

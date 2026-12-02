@@ -5,7 +5,7 @@ Use scenarios for named sensor/lux/gain/register settings, input/reference image
 1. Inspect `list_scenarios` and resolve image IDs using `get_viewer_state` or `import_viewer_image`. RAW interpretation must already be registered correctly in the viewer.
 2. Call `save_scenario` with `request_id` (UUID), `expectedVersion: null` and `config` to create. For edits include `id` and the version read. Copy by saving the desired configuration without `id`. Creation does not execute anything.
 3. Use `get_scenario_manifest` with `scenario_id` to hand off settings and images. It returns `snapshot`, `hash`, `missing` and usage instructions. Paths are relative to the workspace, not the source root. Missing originals must be resolved before running. Keep bytes/base64 out of text context; use paths for numerical processing and viewer tools for display.
-4. For an authorized run, call `preview_harness_scenario` with `diagramId`, `scenarioId`, `scenarioVersion`. Inspect errors and effective step parameters. Then call `start_harness` with the same IDs/version, returned graph `revision`, a UUID `request_id`, provider and mode. Manual mode prepares a paused run; it does not execute the first step. Poll/control that explicit run with its current version.
+4. For new workflows, add a `scenario.load` function block and connect subsequent Run inputs using `contextBindings`; follow [harness-blocks.md](harness-blocks.md). Use the normal `check_harness` / `start_harness` flow. Root-level `preview_harness_scenario` and start `scenarioId` / `scenarioVersion` remain for v0.1.45 compatibility.
 
 Example `config` (replace IDs with existing ones):
 

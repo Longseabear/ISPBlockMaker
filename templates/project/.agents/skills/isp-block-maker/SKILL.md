@@ -55,7 +55,7 @@ Current algorithms, entry points and decisions belong in graph overview/block me
 
 For per-block metadata storage and long explanations, follow [block-documents.md](block-documents.md). Agents may create relevant supporting Markdown documents in the block folder when needed.
 
-For development Harness diagrams, execution, retries, run status and portable definitions, read [harness-workflows.md](harness-workflows.md). A Harness is an opt-in development procedure, separate from the target Pipeline.
+For agent-authored Harness drafts, editable inputs, execution through the current Interaction/Terminal agent, retries and run evidence, read [harness-workflows.md](harness-workflows.md). A Harness is an opt-in development procedure, separate from the target Pipeline.
 
 For named ISP settings, reusable input/reference image sets or scenario-bound harness runs, read [scenarios.md](scenarios.md). Scenarios are explicit experiment context; selecting one in the viewer does not change running work.
 

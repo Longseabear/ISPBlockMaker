@@ -26,7 +26,7 @@ export function createWorkspaceMcp({store,search,scope={},localApi,terminalApi,m
  tool('retrieve_context','Retrieve original evidence plus matching blocks and immediate neighbor I/O contracts. max_chars bounds the complete JSON result. Truncation is explicit; this tool does not generate an answer.',{...searchFields,max_chars:z.number().int().min(1000).max(24000).default(12000)},({max_chars,...input})=>retrieveContext({search,store,scope,input,maxChars:max_chars}));
  if(localApi&&!scope.public)registerLocalTools(tool,localApi,mutate);
  if(localApi&&!scope.public)registerTerminalTools(tool,terminalApi||localApi);
- if(localApi&&mutate&&!scope.public)registerEditTools(tool,localApi,mutate);
+ if(localApi&&mutate&&!scope.public)registerEditTools(tool,localApi,mutate,terminalApi);
  if(localApi&&mutate&&!scope.public){registerWorkTools(tool,localApi,mutate);registerManagementTools(tool,localApi,mutate);}
  if(localApi&&mutate&&readArtifact&&!scope.public)registerArtifactTools(tool,{api:localApi,mutate,readFile:readArtifact,artifacts:()=>(store.peek?.()||store.get()).artifacts});
  if(scope.public&&scope.imageIds?.length&&sharedImages)registerSharedImageTools(server,{scope,...sharedImages});

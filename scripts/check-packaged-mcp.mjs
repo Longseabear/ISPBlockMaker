@@ -26,7 +26,7 @@ try{
  assert.ok(health,'Packaged server startup timed out: '+diagnostics);instance=health.instance;
  const boot=await fetch(origin+'/api/bootstrap').then(r=>r.json());token=boot.token;
  client=new Client({name:'package-verification',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{Authorization:`Bearer ${token}`}}}));
- const tools=await client.listTools();for(const name of ['search_workspace','register_report','launch_run','edit_graph','control_viewer','preview_bundle','pack_bundle'])assert.ok(tools.tools.some(t=>t.name===name),`Missing ${name}`);
+ const tools=await client.listTools();for(const name of ['search_workspace','register_report','launch_run','edit_graph','control_viewer','preview_bundle','pack_bundle','save_harness','list_harness_block_types','claim_harness_step','report_harness_step'])assert.ok(tools.tools.some(t=>t.name===name),`Missing ${name}`);
  const searched=await client.callTool({name:'search_workspace',arguments:{query:boot.state.blocks[0].name}});assert.ok(!searched.isError,JSON.stringify(searched));assert.ok(searched.structuredContent.total>0);
  fs.writeFileSync(path.join(workspace,'report.css'),'body{color:navy}');
  fs.writeFileSync(path.join(workspace,'report.js'),'window.reportReady=true;');
@@ -47,6 +47,7 @@ try{
  assert.ok(settings.token);
  const sessions=await fetch(hub.url+`/api/agent/v1/workspaces/${workspaceId}/sessions`,{headers:{Authorization:`Bearer ${settings.token}`}});assert.equal(sessions.status,200);assert.ok(Array.isArray((await sessions.json()).sessions));
  assert.ok(fs.existsSync(path.join(app,'docs/personal-agent-api.md')));
+ assert.ok(fs.existsSync(path.join(app,'docs/harness-blocks.md')));
  console.log(JSON.stringify({verified:true,node:process.version,tools:tools.tools.length,searchMatches:searched.structuredContent.total,sharingDefault:'disabled',centralAgentApi:'verified',package:app}));
 }finally{
  await hub?.close();
