@@ -22,7 +22,7 @@ export function registerArtifactTools(tool,{api,mutate,readFile,artifacts}){
   const values=artifacts().filter(a=>!block_id||a.blockId===block_id);return {total:values.length,artifacts:values.slice(offset,offset+limit)};
  });
  const request_id=z.string().uuid(),file=z.string().min(1).max(4096);
- tool('register_report','Register a workspace HTML/image in Visualizations. Local HTML images, CSS and classic JS are embedded automatically; original files are unchanged. File bytes are read by the server and never placed in model context. Use present_report afterwards to display it.',{request_id,file,title:z.string().min(1).max(150),block_id:z.string().min(1).max(80),revision:z.number().int().positive(),run_id:z.string().max(100).optional()},input=>mutate('register_report',input,async()=>{
+ tool('register_report','Register a workspace HTML/image in Visualizations. Relative HTML page links under the entry folder, local images, CSS and classic JS are embedded automatically; original files are unchanged. File bytes are read by the server and never placed in model context. Use present_report afterwards to display it.',{request_id,file,title:z.string().min(1).max(150),block_id:z.string().min(1).max(80),revision:z.number().int().positive(),run_id:z.string().max(100).optional()},input=>mutate('register_report',input,async()=>{
   const data=readFile(input.file);
   return api('POST','/api/artifacts',{title:input.title,blockId:input.block_id,revision:input.revision,runId:input.run_id,kind:data.kind,content:data.content,metadata:{registrationSource:data.registrationSource}});
  }),false);

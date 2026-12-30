@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 const request=(url,options={})=>fetch(url,{...options,headers:{Connection:'close'}});
+import {readArtifactFile} from '../server/mcp-artifact-tools.mjs';
 import {createReportSharing} from '../server/report-sharing.mjs';
 
 test('LAN sharing snapshots, isolates routes, persists disabled and revokes without deleting originals',async t=>{
@@ -41,4 +42,29 @@ test('automatic port fallback and serialized publishing keep one share per artif
   await assert.rejects(sharing.start(0),/Port/);
   await Promise.all([sharing.publish('a'),sharing.publish('a')]);
   assert.notEqual(sharing.status().port,port);assert.equal(sharing.status().items.length,1);
+});
+
+test('multi-page shares refresh linked pages only on republish, under the same token',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'isp-pages-'));
+  const artifact={id:'report',file:'copy.html',kind:'html',title:'Noise'};
+  const sharing=createReportSharing(path.join(root,'shares'),()=>({artifactDir:root,artifacts:[artifact]}));
+  t.after(async()=>{await sharing.stop();fs.rmSync(root,{recursive:true,force:true});});
+  fs.writeFileSync(path.join(root,'index.html'),'<a href="plot.html">Plot</a>');
+  function register(label){
+    fs.writeFileSync(path.join(root,'plot.html'),'<h1>'+label+'</h1><a href="index.html">Home</a>');
+    const bytes=Buffer.from(readArtifactFile(root,'index.html').content,'base64');
+    fs.writeFileSync(path.join(root,artifact.file),bytes);
+    return bytes.toString();
+  }
+  const original=register('first plot');
+  const state=await sharing.publish(artifact.id),token=state.items[0].token;
+  const url='http://127.0.0.1:'+state.port+'/s/'+token;
+  const updated=register('second plot');
+  assert.match(original,/first plot/);assert.match(updated,/second plot/);
+  assert.equal(await (await request(url)).text(),original);
+  assert.equal((await request(url+'/plot.html')).status,404);
+  assert.equal((await sharing.publish(artifact.id)).items[0].token,token);
+  assert.equal(await (await request(url)).text(),updated);
+  await sharing.revoke(token);
+  assert.equal((await request(url)).status,404);
 });

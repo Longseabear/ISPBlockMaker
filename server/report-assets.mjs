@@ -15,6 +15,28 @@ const attr=(node,name)=>node.attrs?.find(a=>a.name===name);
 const textNode=(value,parentNode)=>({nodeName:'#text',value,parentNode});
 const cssUnescape=value=>value.replace(/\\([0-9a-f]{1,6}\s?|[^\r\n])/gi,(_,c)=>/^[0-9a-f]/i.test(c)?String.fromCodePoint(parseInt(c.trim(),16)||0xfffd):c);
 
+function reportReader(pages){
+ // Only the original snapshot URL is served, even on deep links.
+ function route(){
+  const m=/^#isp-page-(\d+)(?:#(.*))?$/.exec(location.hash);
+  return m && Number(m[1])<pages.length ? [Number(m[1]),m[2]] : [0,location.hash.slice(1)];
+ }
+ const [current]=route();
+ function scroll(){
+  let [,id]=route();
+  if(!id){window.scrollTo(0,0);return;}
+  try{id=decodeURIComponent(id);}catch{}
+  (document.getElementById(id)||document.getElementsByName(id)[0])?.scrollIntoView();
+ }
+ window.addEventListener('hashchange',()=>{
+  // Reload to isolate globals and timers between pages.
+  if(route()[0]!==current)location.reload();
+  else scroll();
+ });
+ window.addEventListener('load',scroll);
+ document.write(pages[current]);
+}
+
 // Packages resources only; no browser execution or visual-quality checks.
 export function packageReportHtml(workspace,htmlFile,original){
  const assets=new Map(),cache=new Map(),cssStack=new Set();let total=0,changed=false;
@@ -73,22 +95,42 @@ export function packageReportHtml(workspace,htmlFile,original){
   tree.walkDecls(decl=>{decl.value=cssValue(decl.value,base);});
   return tree.toString();
  }
- const document=parse(original.toString('utf8'));
- function walk(node){
+ const ids=new Map([[htmlFile,0]]),pages=[];
+ function linkPage(node,base,index){
+  const href=attr(node,'href'),url=href?.value.trim();
+  if(!url||/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(url))return;
+  if(url.startsWith('#')){
+   if(index)href.value='#isp-page-'+index+url;
+   return;
+  }
+  if(!/\.html?$/i.test(url.split(/[?#]/)[0]))return;
+  const {file,fragment}=resolve(url,base);
+  const local=path.relative(path.dirname(htmlFile),file);
+  if(local.split(path.sep)[0]==='..'||path.isAbsolute(local))fail('Linked HTML must stay in the report directory: '+url);
+  if(!ids.has(file)){
+   read(file);
+   ids.set(file,ids.size);
+  }
+  href.value=ids.get(file)===0?(fragment||'#'):'#isp-page-'+ids.get(file)+fragment;
+  node.attrs=node.attrs.filter(a=>a.name!=='target'&&a.name!=='download');
+  changed=true;
+}
+ function walk(node,base,index){
+  if(node.tagName==='a'||node.tagName==='area')linkPage(node,base,index);
   if(node.tagName==='base')fail('HTML <base> is unsupported; use paths relative to the HTML file');
   if(node.tagName==='link'&&attr(node,'rel')?.value.toLowerCase().split(/\s+/).includes('stylesheet')){
-   const href=attr(node,'href')?.value,ref=href&&resolve(href,htmlFile);
+   const href=attr(node,'href')?.value,ref=href&&resolve(href,base);
    if(!ref)fail('Stylesheet links must reference local .css files; inline existing CSS instead');
    if(path.extname(ref.file).toLowerCase()!=='.css')fail('Stylesheet link must reference .css');
    cssStack.add(ref.file);const content=css(read(ref.file).toString('utf8'),ref.file);cssStack.delete(ref.file);
    node.tagName=node.nodeName='style';node.attrs=node.attrs.filter(a=>!['href','rel','integrity','crossorigin'].includes(a.name));
    node.childNodes=[textNode(content.replace(/<\/style/gi,'<\\/style'),node)];changed=true;
   }else if(node.tagName==='style'){
-   const content=node.childNodes.map(n=>n.value||'').join('');node.childNodes=[textNode(css(content,htmlFile).replace(/<\/style/gi,'<\\/style'),node)];
+   const content=node.childNodes.map(n=>n.value||'').join('');node.childNodes=[textNode(css(content,base).replace(/<\/style/gi,'<\\/style'),node)];
   }
   if(node.tagName==='script'&&attr(node,'src')){
    if(attr(node,'type')?.value.toLowerCase()==='module')fail('Bundle JavaScript modules into one inline script before registration');
-   const ref=resolve(attr(node,'src').value,htmlFile);
+   const ref=resolve(attr(node,'src').value,base);
    if(!ref){if(/^data:(?:text|application)\/javascript[;,]/i.test(attr(node,'src').value))return;fail('Script src must reference a local JavaScript file');}
    if(!['.js','.cjs'].includes(path.extname(ref.file).toLowerCase()))fail('Script src must reference .js or .cjs');
    const bytes=read(ref.file),content=bytes.toString('utf8').replace(/<\/script/gi,'<\\/script');
@@ -96,18 +138,32 @@ export function packageReportHtml(workspace,htmlFile,original){
    else{node.attrs=node.attrs.filter(a=>!['src','integrity','crossorigin'].includes(a.name));node.childNodes=[textNode(content,node)];}changed=true;
   }
   for(const a of node.attrs||[]){
-   if(a.name==='style')a.value=cssValue(a.value,htmlFile);
-   if((['img','input','source'].includes(node.tagName)&&a.name==='src')||(node.tagName==='video'&&a.name==='poster')||(node.tagName==='image'&&a.name==='href')||(node.tagName==='link'&&/icon/i.test(attr(node,'rel')?.value||'')&&a.name==='href'))a.value=embed(a.value,htmlFile);
+   if(a.name==='style')a.value=cssValue(a.value,base);
+   if((['img','input','source'].includes(node.tagName)&&a.name==='src')||(node.tagName==='video'&&a.name==='poster')||(node.tagName==='image'&&a.name==='href')||(node.tagName==='link'&&/icon/i.test(attr(node,'rel')?.value||'')&&a.name==='href'))a.value=embed(a.value,base);
    if(['img','source'].includes(node.tagName)&&a.name==='srcset'){
     const candidates=parseSrcset(a.value);if(!candidates.length)fail('Invalid srcset');
-    a.value=candidates.map(c=>embed(c.url,htmlFile)+(c.w?' '+c.w+'w':c.d?' '+c.d+'x':'')+(c.h?' '+c.h+'h':'')).join(', ');
+    a.value=candidates.map(c=>embed(c.url,base)+(c.w?' '+c.w+'w':c.d?' '+c.d+'x':'')+(c.h?' '+c.h+'h':'')).join(', ');
    }
   }
-  for(const child of node.childNodes||[])walk(child);
-  if(node.content)walk(node.content);
+  for(const child of node.childNodes||[])walk(child,base,index);
+  if(node.content)walk(node.content,base,index);
  }
- walk(document);
- const bytes=changed?Buffer.from(serialize(document)):original;
+ // Map iteration visits newly discovered pages once, including cyclic graphs.
+ let size=0,bytes=original;
+ for(const [file,index] of ids){
+  const document=parse((index?read(file):original).toString('utf8'));
+  walk(document,file,index);
+  if(!changed)break;
+  const html=serialize(document);
+  size+=Buffer.byteLength(html);
+  if(size>MAX_REPORT_BYTES)fail('Packaged HTML exceeds 10 MiB; reduce included assets');
+  pages.push(html);
+ }
+ if(pages.length===1)bytes=Buffer.from(pages[0]);
+ if(pages.length>1){
+  const payload=JSON.stringify(pages).replaceAll('<','\\u003c');
+  bytes=Buffer.from('<!doctype html><meta charset=utf-8><script>('+reportReader.toString()+')('+payload+')</script>');
+ }
  if(bytes.length>MAX_REPORT_BYTES)fail('Packaged HTML exceeds 10 MiB; reduce included assets');
  return {bytes,assets:[...assets.values()],sha256:hash(bytes)};
 }

@@ -84,3 +84,33 @@ test('Deferred scripts keep parser scheduling through embedded data URLs',t=>{
  const output=Buffer.from(f.read().content,'base64').toString();assert.match(output,/<script defer="" src="data:text\/javascript;base64,/);
  f.html(output);assert.equal(Buffer.from(f.read().content,'base64').toString(),output);
 });
+
+test('HTML page graph packages cycles, fragments and nested resources only once',t=>{
+ const f=fixture(t);
+ f.html('<a href="sub/a.htm#roi" target="_blank">ROI</a><a href="./sub/a.htm">again</a>');
+ f.write('report/sub/a.htm','<img src="../pixel.png"><script src="plot.js"></script><a href="#roi">ROI</a><a href="next.html">More</a>');
+ f.write('report/sub/next.html','<a href="../index.html">Home</a>');
+ f.write('report/sub/plot.js','window.ready=true;');
+ f.write('report/pixel.png',png);
+ f.write('report/private.html','NEVER_INCLUDE');
+ const first=f.read(),output=Buffer.from(first.content,'base64').toString();
+ assert.deepEqual(first.assets.map(a=>a.path).sort(),['report/pixel.png','report/sub/a.htm','report/sub/next.html','report/sub/plot.js']);
+ assert.match(output,/#isp-page-1#roi/);assert.match(output,/#isp-page-2/);
+ assert.match(output,/data:image\/png;base64,/);assert.match(output,/window.ready=true/);
+ assert.doesNotMatch(output,/NEVER_INCLUDE|_blank/);
+ f.write('report/sub/next.html','new page');
+ const next=f.read();
+ assert.equal(first.sha256,next.sha256);assert.notEqual(first.packagedSha256,next.packagedSha256);
+ f.html(output);assert.equal(f.read().content,first.content);
+});
+
+test('HTML page links stay scoped to the entry folder and external hyperlinks stay unchanged',t=>{
+ const f=fixture(t);
+ f.write('private.html','private');
+ f.html('<a href="%2e%2e/private.html">escape</a>');
+ assert.throws(f.read,/report directory/);
+ f.html('<a href="missing.html">missing</a>');
+ assert.throws(f.read,/Missing local asset/);
+ const old='<a href="https://example.org/external.html">web</a><a href="#section">local</a>';
+ f.html(old);assert.equal(Buffer.from(f.read().content,'base64').toString(),old);
+});

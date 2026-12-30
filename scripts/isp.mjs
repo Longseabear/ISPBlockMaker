@@ -658,7 +658,7 @@ isp demo                        Run the synthetic flat-detection / denoise examp
 
 Outside the web terminal: npm run isp -- context
 Inside an agent shell: node "$ISP_CLI" context (PowerShell: node $env:ISP_CLI context)
-HTML artifacts must be self-contained; external resources and network access are blocked.`;
+Register an entry HTML file. Relative HTML links within its directory and local assets are packaged. Runtime network access is blocked.`;
   else throw new Error(`알 수 없는 명령: ${command}. isp help를 실행하세요.`);
   console.log(
     typeof result === "string" ? result : JSON.stringify(result, null, 2),
